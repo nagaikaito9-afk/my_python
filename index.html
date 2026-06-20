@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <title>Python Web Editor</title>
+    <link rel="stylesheet" href="https://pyscript.net/releases/2026.1.1/core.css" />
+    <script type="module" src="https://pyscript.net/releases/2026.1.1/core.js"></script>
+    
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.13/codemirror.min.css">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.13/theme/monokai.min.css">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.13/codemirror.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.13/mode/python/python.min.js"></script>
+
+    <style>
+        body { margin: 0; font-family: 'Segoe UI', Tahoma, sans-serif; display: flex; flex-direction: column; height: 100vh; background-color: #1e1e1e; color: #d4d4d4; }
+        
+        /* ツールバー */
+        .toolbar { padding: 10px 20px; display: flex; gap: 15px; align-items: center; background-color: #2d2d30; border-bottom: 1px solid #3e3e42; }
+        button { padding: 8px 15px; border-radius: 4px; cursor: pointer; font-weight: bold; background: #007acc; color: white; border: none; transition: 0.2s; }
+        button:hover { background: #005a9e; }
+        
+        /* メインレイアウト（左右分割） */
+        .main-layout { display: flex; flex: 1; overflow: hidden; padding: 10px; gap: 10px; }
+        
+        /* 左：エディタ */
+        #editor-container { flex: 1; display: flex; flex-direction: column; min-width: 0; font-size: 16px; border: 1px solid #3e3e42; border-radius: 4px; }
+        .CodeMirror { flex: 1; font-family: 'Consolas', monospace; border-radius: 4px; }
+        
+        /* 右：コンソールと入力エリア */
+        #display-container { flex: 1; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+        #console { flex: 1; background-color: #1e1e1e; color: #cccccc; border: 1px solid #3e3e42; font-family: 'Consolas', monospace; font-size: 15px; padding: 10px; border-radius: 4px; overflow-y: auto; white-space: pre-wrap; margin: 0; }
+        
+        /* input()用 入力エリア */
+        #input-area { display: none; padding: 10px; background-color: #252526; border: 1px solid #3e3e42; border-radius: 4px; align-items: center; }
+        #console-input { flex: 1; padding: 8px; margin: 0 10px; font-family: monospace; font-size: 15px; background-color: #3c3c3c; color: white; border: 1px solid #555; border-radius: 4px; outline: none; }
+        #console-input:focus { border-color: #007acc; }
+    </style>
+</head>
+<body>
+
+    <div class="toolbar">
+        <button onclick="document.getElementById('file_in').click()">📁 開く</button>
+        <button id="btn-run" style="background: #28a745;">▶ 実行</button>
+        <button onclick="save_file()">💾 保存</button>
+        
+        <input type="file" id="file_in" accept=".py" style="display: none;" onchange="load_file()">
+    </div>
+
+    <div class="main-layout">
+        <div id="editor-container">
+            <textarea id="editor"></textarea>
+        </div>
+
+        <div id="display-container">
+            <pre id="console">ここに実行結果が表示されます...</pre>
+            
+            <div id="input-area">
+                <span id="input-prompt" style="font-weight: bold; color: #4fc1ff;"></span>
+                <input type="text" id="console-input" placeholder="ここに入力してEnter">
+                <button onclick="submitInput()">送信</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // 1. エディタの設定
+        let editor;
+        window.onload = function() {
+            editor = CodeMirror.fromTextArea(document.getElementById("editor"), {
+                mode: "python",
+                theme: "monokai", // ★ここで本格的なカラーテーマを適用
+                lineNumbers: true,
+                indentUnit: 4, // スペース4つ
+                matchBrackets: true,
+                extraKeys: { "Enter": "newlineAndIndent" } // :のあとに自動インデント
+            });
+            
+            // 初期コード
+            editor.setValue('name = input("あなたの名前を教えてください: ")\nfor i in range(3):\n    print(f"こんにちは、{name}さん！ {i+1}回目")');
+        };
+
+        // 2. ファイルの保存と読み込み
+        async function load_file() {
+            let file_in = document.getElementById("file_in");
+            if (file_in.files.length > 0) {
+                let code = await file_in.files[0].text();
+                editor.setValue(code);
+                file_in.value = "";
+            }
+        }
+        function save_file() {
+            let blob = new Blob([editor.getValue()], {type: "text/plain"});
+            let url = URL.createObjectURL(blob);
+            let a = document.createElement("a");
+            a.href = url; a.download = "script.py"; a.click();
+            URL.revokeObjectURL(url);
+        }
+
+        // 3. コンソール入力(input)の裏方処理
+        window.inputResolve = null;
+        function show_input_box(promptText) {
+            document.getElementById("input-area").style.display = "flex";
+            document.getElementById("input-prompt").innerText = promptText;
+            let inputEl = document.getElementById("console-input");
+            inputEl.value = ""; 
+            inputEl.focus();
+        }
+        function submitInput() {
+            let val = document.getElementById("console-input").value;
+            document.getElementById("input-area").style.display = "none";
+            document.getElementById("console").innerText += val + "\n";
+            window.inputResolve = val; // Python側に値を渡す
+        }
+        // Enterキーで送信
+        document.getElementById("console-input").addEventListener("keypress", function(e) {
+            if(e.key === "Enter") submitInput();
+        });
+
+        // 4. コードの非同期変換（input待ち用）
+        window.getWrappedCode = function() {
+            let code = editor.getValue();
+            code = code.replace(/\binput\s*\((.*?)\)/g, "await custom_input($1)");
+            
+            let lines = code.split('\n');
+            let wrapped = `async def __user_main__():\n`;
+            for(let line of lines) { wrapped += "    " + line + "\n"; }
+            wrapped += `\nimport asyncio\nasyncio.ensure_future(__user_main__())\n`;
+            return wrapped;
+        };
+    </script>
+
+    <script type="py">
+        import sys, traceback, asyncio
+        from pyscript import document, window, when
+
+        # print() をコンソールに繋ぐ
+        class ConsoleOutput:
+            def write(self, text):
+                console_el = document.getElementById("console")
+                console_el.innerText += text
+                console_el.scrollTop = console_el.scrollHeight
+            def flush(self): pass
+
+        sys.stdout = ConsoleOutput()
+        sys.stderr = ConsoleOutput()
+
+        # input() の代わりになる非同期入力関数
+        async def custom_input(prompt_text=""):
+            # プロンプトの文字を右側の入力欄に表示させる
+            if prompt_text:
+                # クォーテーションを外す処理（簡易的）
+                prompt_text = str(prompt_text).strip("'\"")
+                print(prompt_text, end="")
+            
+            window.show_input_box(prompt_text)
+            window.inputResolve = None
+            
+            while window.inputResolve is None:
+                await asyncio.sleep(0.1)
+                
+            val = window.inputResolve
+            window.inputResolve = None
+            return val
+
+        user_globals = { "custom_input": custom_input }
+
+        @when("click", "#btn-run")
+        def run_code(event):
+            document.getElementById("console").innerText = ""
+            code = window.getWrappedCode()
+            
+            try:
+                exec(code, user_globals)
+            except Exception:
+                print(traceback.format_exc())
+    </script>
+</body>
+</html>
